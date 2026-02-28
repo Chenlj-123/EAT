@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>3D 等高线地形图 - 信息条更新</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Microsoft YaHei', sans-serif; background-color: #111; color: white; }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px 16px;
+            border-radius: 30px;
+            pointer-events: none;
+            z-index: 10;
+            border: 1px solid #4caf50;
+            color: #eee;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+            font-size: 13px;
+            backdrop-filter: blur(4px);
+        }
+        #info span {
+            color: #ffaa00;
+            font-weight: bold;
+            margin: 0 5px;
+        }
+        #status-bar {
+            position: absolute;
+            bottom: 30px;
+            left: 20px;
+            background: rgba(0,0,0,0.6);
+            padding: 8px 16px;
+            border-radius: 40px;
+            font-size: 14px;
+            border: 1px solid #ffaa00;
+            color: #ffaa00;
+            z-index: 15;
+            pointer-events: none;
+            backdrop-filter: blur(4px);
+        }
+        /* 右侧上方垂直按钮面板 - 往上移动20px */
+        #controls-panel {
+            position: absolute;
+            right: 20px;
+            top: 60px; /* 从80px改为60px，往上移动20px */
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            background: rgba(30, 30, 40, 0.8);
+            backdrop-filter: blur(8px);
+            padding: 12px 8px;
+            border-radius: 30px;
+            border: 1px solid #555;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+            z-index: 20;
+            pointer-events: auto;
+            align-items: center;
+            min-width: 110px;
+        }
+        .control-btn {
+            background: #2a2a3a;
+            border: none;
+            color: #ddd;
+            padding: 6px 10px;
+            border-radius: 30px;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+            width: 110px;
+            text-align: center;
+            letter-spacing: 0.5px;
+            border: 1px solid #4a4a60;
+        }
+        .control-btn:hover {
+            background: #3d3d5a;
+            color: white;
+            transform: translateX(-2px);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+            border-color: #7e9eff;
+        }
+        .control-btn.active {
+            background: #4c6baf;
+            color: white;
+            border-color: #aaccff;
+            box-shadow: 0 0 10px #4c6baf;
+        }
+        .control-btn.off {
+            background: #3a2a2a;
+            border-color: #8b5a5a;
+            color: #cca;
+        }
+        .feature-btn {
+            width: 110px;
+            padding: 6px 8px;
+            font-size: 13px;
+            border-radius: 30px;
+            border: 1px solid #5a5a7a;
+        }
+        .feature-btn.peak { border-left: 4px solid #ff5555; }
+        .feature-btn.ridge { border-left: 4px solid #ffaa55; }
+        .feature-btn.cliff { border-left: 4px solid #ff77aa; }
+        .feature-btn.saddle { border-left: 4px solid #55ff55; }
+        .feature-btn.valley { border-left: 4px solid #55aaff; }
+        
+        .divider {
+            width: 90%;
+            height: 1px;
+            background: #4a4a60;
+            margin: 5px 0;
+        }
+        
+        @media (max-width: 900px) {
+            .control-btn, .feature-btn { width: 100px; font-size: 12px; padding: 5px 6px; }
+            #controls-panel { right: 10px; padding: 10px 5px; min-width: 100px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        ⛰️ 等高线3D地形模型 <span>|</span> 等高距 100m
+    </div>
+    <div id="status-bar">
+        视角: 默认 | 等高线: 关闭 | 海拔: 关闭
+    </div>
+
+    <!-- 右侧上方垂直小按钮面板 - 位置往上移动20px -->
+    <div id="controls-panel">
+        <button id="btn-label" class="control-btn off">🔢 海拔: 关</button>
+        <button id="btn-contour" class="control-btn off">🗺️ 等高线: 关</button>
+        <button id="btn-topview" class="control-btn">📐 俯视: 关</button>
+        <div class="divider"></div>
+        <button id="btn-peak" class="control-btn feature-btn peak off">⛰️ 山峰: 关</button>
+        <button id="btn-ridge" class="control-btn feature-btn ridge off">🗻 山脊: 关</button>
+        <button id="btn-cliff" class="control-btn feature-btn cliff off">⚠️ 陡崖: 关</button>
+        <button id="btn-saddle" class="control-btn feature-btn saddle off">⚙️ 鞍部: 关</button>
+        <button id="btn-valley" class="control-btn feature-btn valley off">🌊 山谷: 关</button>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        // --- 初始化场景、相机、渲染器 ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1a2e);
+        
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 10000);
+        camera.position.set(1800, 1200, 2200);
+        camera.lookAt(0, 400, 0);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        const labelRenderer = new CSS2DRenderer();
+        labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        labelRenderer.domElement.style.position = 'absolute';
+        labelRenderer.domElement.style.top = '0px';
+        labelRenderer.domElement.style.left = '0px';
+        labelRenderer.domElement.style.pointerEvents = 'none';
+        document.body.appendChild(labelRenderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.screenSpacePanning = true;
+        controls.maxPolarAngle = Math.PI / 2;
+        controls.minDistance = 800;
+        controls.maxDistance = 6000;
+        controls.target.set(0, 400, 0);
+        controls.update();
+
+        // --- 光照系统 ---
+        const ambientLight = new THREE.AmbientLight(0x404060, 0.8);
+        scene.add(ambientLight);
+        
+        const dirLight = new THREE.DirectionalLight(0xfff5e6, 1.5);
+        dirLight.position.set(800, 1800, 1000);
+        dirLight.castShadow = true;
+        dirLight.receiveShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        const d = 2000;
+        dirLight.shadow.camera.left = -d;
+        dirLight.shadow.camera.right = d;
+        dirLight.shadow.camera.top = d;
+        dirLight.shadow.camera.bottom = -d;
+        dirLight.shadow.camera.near = 1;
+        dirLight.shadow.camera.far = 3000;
+        dirLight.shadow.bias = -0.0005;
+        scene.add(dirLight);
+        
+        const backLight = new THREE.DirectionalLight(0x99aacc, 0.8);
+        backLight.position.set(-800, 800, -1000);
+        scene.add(backLight);
+        
+        const fillLight = new THREE.PointLight(0x5577aa, 0.4);
+        fillLight.position.set(0, 600, 0);
+        scene.add(fillLight);
+
+        scene.fog = new THREE.FogExp2(0x1a1a2e, 0.00015);
+
+        // ========== 生成完整三维实体山体 ==========
+        const baseWidth = 2400;
+        const baseDepth = 2400;
+        const baseHeight = 100;
+        
+        const terrainWidth = 2200;
+        const terrainDepth = 2200;
+        const segments = 220;
+        
+        const terrainGeometry = new THREE.PlaneGeometry(terrainWidth, terrainDepth, segments, segments);
+        terrainGeometry.rotateX(-Math.PI / 2);
+        
+        const positionAttribute = terrainGeometry.attributes.position;
+        const vertexCount = positionAttribute.count;
+        
+        let minY = Infinity;
+        let maxY = -Infinity;
+        const heights = [];
+        
+        function computeTerrainHeight(x, z) {
+            const scale = 1.0;
+            const sx = x * scale;
+            const sz = z * scale;
+            
+            const peakA = 550 * Math.exp(-(Math.pow(sx + 500, 2) + Math.pow(sz + 450, 2)) / 130000);
+            const peakB = 620 * Math.exp(-(Math.pow(sx - 500, 2) + Math.pow(sz - 450, 2)) / 130000);
+            
+            const dx = sx;
+            const dz = sz;
+            const distToCenter = Math.sqrt(dx*dx + dz*dz);
+            const saddleDip = -200 * Math.exp(-distToCenter * distToCenter / 50000);
+            
+            const valleyDepth = -250 * Math.exp(-Math.pow((sx - 350), 2) / 20000) * (0.9 + 0.1 * Math.sin(sz * 0.006));
+            
+            const ridge = 250 * Math.exp(-Math.pow((sz - 200), 2) / 8000) * (0.9 + 0.1 * Math.sin(sx * 0.006));
+            
+            let cliff = 0;
+            if (sx > 250 && sz < -200) {
+                const cliffFactor = 0.5 + 0.5 * Math.tanh((sx - 400) / 35);
+                cliff = 250 * cliffFactor * Math.exp(-Math.pow(sz + 350, 2) / 25000);
+            }
+            
+            const base = 180 + 30 * Math.sin(sx * 0.008) * Math.cos(sz * 0.008);
+            
+            let y = base + peakA + peakB + saddleDip + valleyDepth + ridge + cliff;
+            y = Math.max(60, Math.min(800, y));
+            return y;
+        }
+        
+        for (let i = 0; i < vertexCount; i++) {
+            const ix = i * 3;
+            const x = positionAttribute.array[ix];
+            const z = positionAttribute.array[ix + 2];
+            
+            const y = computeTerrainHeight(x, z);
+            
+            positionAttribute.array[ix + 1] = y;
+            heights.push(y);
+            
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+        
+        positionAttribute.needsUpdate = true;
+        terrainGeometry.computeVertexNormals();
+        
+        const terrainPositions = terrainGeometry.attributes.position.array;
+        const terrainIndices = terrainGeometry.index.array;
+        
+        const solidGeometry = new THREE.BufferGeometry();
+        
+        const terrainVertexCount = vertexCount;
+        const bottomVertexCount = vertexCount;
+        const totalVertices = terrainVertexCount + bottomVertexCount;
+        const totalPositions = new Float32Array(totalVertices * 3);
+        
+        for (let i = 0; i < terrainVertexCount; i++) {
+            const ix = i * 3;
+            const x = terrainPositions[ix];
+            const z = terrainPositions[ix + 2];
+            const y = heights[i];
+            
+            totalPositions[ix] = x;
+            totalPositions[ix + 1] = baseHeight + y;
+            totalPositions[ix + 2] = z;
+        }
+        
+        for (let i = 0; i < terrainVertexCount; i++) {
+            const ix = i * 3;
+            const bottomIx = (terrainVertexCount + i) * 3;
+            
+            const x = terrainPositions[ix];
+            const z = terrainPositions[ix + 2];
+            
+            totalPositions[bottomIx] = x;
+            totalPositions[bottomIx + 1] = 0;
+            totalPositions[bottomIx + 2] = z;
+        }
+        
+        const indexArray = [];
+        
+        for (let i = 0; i < terrainIndices.length; i += 3) {
+            const i0 = terrainIndices[i];
+            const i1 = terrainIndices[i + 1];
+            const i2 = terrainIndices[i + 2];
+            indexArray.push(i0, i1, i2);
+        }
+        
+        for (let i = 0; i < terrainIndices.length; i += 3) {
+            const i0 = terrainIndices[i] + terrainVertexCount;
+            const i1 = terrainIndices[i + 1] + terrainVertexCount;
+            const i2 = terrainIndices[i + 2] + terrainVertexCount;
+            indexArray.push(i0, i2, i1);
+        }
+        
+        const edgeMap = new Map();
+        
+        function getEdgeKey(i1, i2) {
+            return i1 < i2 ? `${i1}-${i2}` : `${i2}-${i1}`;
+        }
+        
+        for (let i = 0; i < terrainIndices.length; i += 3) {
+            const i0 = terrainIndices[i];
+            const i1 = terrainIndices[i + 1];
+            const i2 = terrainIndices[i + 2];
+            
+            const edges = [
+                [i0, i1],
+                [i1, i2],
+                [i2, i0]
+            ];
+            
+            for (let [a, b] of edges) {
+                const key = getEdgeKey(a, b);
+                const count = edgeMap.get(key) || 0;
+                edgeMap.set(key, count + 1);
+            }
+        }
+        
+        const boundaryEdges = [];
+        for (let [key, count] of edgeMap.entries()) {
+            if (count === 1) {
+                const [a, b] = key.split('-').map(Number);
+                boundaryEdges.push([a, b]);
+            }
+        }
+        
+        for (let [a, b] of boundaryEdges) {
+            const aBottom = a + terrainVertexCount;
+            const bBottom = b + terrainVertexCount;
+            
+            indexArray.push(a, b, bBottom);
+            indexArray.push(a, bBottom, aBottom);
+        }
+        
+        solidGeometry.setAttribute('position', new THREE.BufferAttribute(totalPositions, 3));
+        solidGeometry.setIndex(indexArray);
+        solidGeometry.computeVertexNormals();
+        
+        // 三段式颜色渐变
+        const solidColors = [];
+        const solidMinY = 0;
+        const solidMaxY = baseHeight + maxY;
+        
+        const lowMidBoundary = 250;
+        const midHighBoundary = 550;
+        
+        for (let i = 0; i < totalVertices; i++) {
+            const y = totalPositions[i * 3 + 1];
+            
+            let r, g, b;
+            
+            if (y < lowMidBoundary) {
+                const t = (y - 0) / (lowMidBoundary - 0);
+                r = 35 + (45 - 35) * t;
+                g = 70 + (90 - 70) * t;
+                b = 45 + (58 - 45) * t;
+            } else if (y < midHighBoundary) {
+                const t = (y - lowMidBoundary) / (midHighBoundary - lowMidBoundary);
+                r = 45 + (107 - 45) * t;
+                g = 90 + (142 - 90) * t;
+                b = 58 + (76 - 58) * t;
+            } else {
+                const t = (y - midHighBoundary) / (solidMaxY - midHighBoundary);
+                r = 107 + (176 - 107) * t;
+                g = 142 + (169 - 142) * t;
+                b = 76 + (156 - 76) * t;
+            }
+            
+            solidColors.push(r / 255, g / 255, b / 255);
+        }
+        
+        solidGeometry.setAttribute('color', new THREE.Float32BufferAttribute(solidColors, 3));
+        
+        const solidMaterial = new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.6,
+            metalness: 0.05,
+            side: THREE.DoubleSide,
+            flatShading: false,
+            emissive: 0x000000
+        });
+        
+        const solidMountain = new THREE.Mesh(solidGeometry, solidMaterial);
+        solidMountain.castShadow = true;
+        solidMountain.receiveShadow = true;
+        solidMountain.position.set(0, 0, 0);
+        scene.add(solidMountain);
+
+        // ========== 创建地形部位标签（使用Sprite以实现遮挡） ==========
+        function createFeatureSprite(text, color, pos) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = 256;
+            canvas.height = 80;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.shadowColor = '#000000';
+            ctx.shadowBlur = 10;
+            ctx.shadowOffsetX = 2;
+            ctx.shadowOffsetY = 2;
+            
+            ctx.beginPath();
+            ctx.roundRect(10, 10, canvas.width - 20, canvas.height - 20, 20);
+            ctx.fill();
+            
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = color;
+            ctx.stroke();
+            
+            ctx.shadowColor = '#000000';
+            ctx.shadowBlur = 8;
+            ctx.shadowOffsetX = 2;
+            ctx.shadowOffsetY = 2;
+            ctx.font = 'bold 24px "Microsoft YaHei"';
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, canvas.width/2, canvas.height/2);
+            
+            const texture = new THREE.CanvasTexture(canvas);
+            
+            const material = new THREE.SpriteMaterial({
+                map: texture,
+                depthTest: true,
+                depthWrite: false,
+                transparent: true,
+                blending: THREE.NormalBlending
+            });
+            
+            const sprite = new THREE.Sprite(material);
+            sprite.position.copy(pos);
+            sprite.scale.set(180, 60, 1);
+            
+            return sprite;
+        }
+        
+        CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+            if (w < 2 * r) r = w / 2;
+            if (h < 2 * r) r = h / 2;
+            this.moveTo(x + r, y);
+            this.lineTo(x + w - r, y);
+            this.quadraticCurveTo(x + w, y, x + w, y + r);
+            this.lineTo(x + w, y + h - r);
+            this.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            this.lineTo(x + r, y + h);
+            this.quadraticCurveTo(x, y + h, x, y + h - r);
+            this.lineTo(x, y + r);
+            this.quadraticCurveTo(x, y, x + r, y);
+            return this;
+        };
+        
+        const featureSprites = [];
+        
+        const peak1Pos = new THREE.Vector3(-500, baseHeight + computeTerrainHeight(-500, -450) + 50, -450);
+        const peak1Sprite = createFeatureSprite('🏔️ 山峰 A (750m)', '#ff5555', peak1Pos);
+        scene.add(peak1Sprite);
+        featureSprites.push({ sprite: peak1Sprite, type: 'peak' });
+        
+        const peak2Pos = new THREE.Vector3(500, baseHeight + computeTerrainHeight(500, 450) + 50, 450);
+        const peak2Sprite = createFeatureSprite('🏔️ 山峰 B (800m)', '#ff5555', peak2Pos);
+        scene.add(peak2Sprite);
+        featureSprites.push({ sprite: peak2Sprite, type: 'peak' });
+        
+        const ridgePos = new THREE.Vector3(0, baseHeight + computeTerrainHeight(0, 200) + 50, 200);
+        const ridgeSprite = createFeatureSprite('🗻 山脊', '#ffaa55', ridgePos);
+        scene.add(ridgeSprite);
+        featureSprites.push({ sprite: ridgeSprite, type: 'ridge' });
+        
+        const cliffX = 900;
+        const cliffZ = -300;
+        const cliffY = computeTerrainHeight(cliffX, cliffZ);
+        const cliffPos = new THREE.Vector3(cliffX, baseHeight + cliffY + 50, cliffZ);
+        const cliffSprite = createFeatureSprite('⚠️ 陡崖', '#ff77aa', cliffPos);
+        scene.add(cliffSprite);
+        featureSprites.push({ sprite: cliffSprite, type: 'cliff' });
+        
+        const saddleBaseY = computeTerrainHeight(-200, 150);
+        const saddlePos = new THREE.Vector3(-200, baseHeight + saddleBaseY + 100, 150);
+        const saddleSprite = createFeatureSprite('⚙️ 鞍部', '#55ff55', saddlePos);
+        scene.add(saddleSprite);
+        featureSprites.push({ sprite: saddleSprite, type: 'saddle' });
+        
+        const valleyX = 300;
+        const valleyZ = -200;
+        const valleyBaseY = computeTerrainHeight(valleyX, valleyZ);
+        const valleyPos = new THREE.Vector3(valleyX, baseHeight + valleyBaseY + 40, valleyZ);
+        const valleySprite = createFeatureSprite('🌊 山谷', '#55aaff', valleyPos);
+        scene.add(valleySprite);
+        featureSprites.push({ sprite: valleySprite, type: 'valley' });
+
+        // ========== 生成等高线和标签 ==========
+        const contourInterval = 100;
+        const startLevel = Math.floor(minY / contourInterval) * contourInterval;
+        const endLevel = Math.ceil(maxY / contourInterval) * contourInterval;
+        
+        const contourLines = [];
+        const contourSprites = [];
+        
+        function createContourLabelTexture(text, color = '#ffffff') {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = 240;
+            canvas.height = 120;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            ctx.font = 'bold 48px "Microsoft YaHei"';
+            ctx.fillStyle = color;
+            ctx.shadowColor = '#000000';
+            ctx.shadowBlur = 8;
+            ctx.shadowOffsetX = 3;
+            ctx.shadowOffsetY = 3;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, canvas.width/2, canvas.height/2);
+            
+            return new THREE.CanvasTexture(canvas);
+        }
+        
+        for (let h = startLevel; h <= endLevel; h += contourInterval) {
+            const points = [];
+            
+            for (let i = 0; i < terrainIndices.length; i += 3) {
+                const i0 = terrainIndices[i];
+                const i1 = terrainIndices[i+1];
+                const i2 = terrainIndices[i+2];
+                
+                const ix0 = i0 * 3;
+                const ix1 = i1 * 3;
+                const ix2 = i2 * 3;
+                
+                const v0 = new THREE.Vector3(
+                    terrainPositions[ix0],
+                    heights[i0],
+                    terrainPositions[ix0 + 2]
+                );
+                const v1 = new THREE.Vector3(
+                    terrainPositions[ix1],
+                    heights[i1],
+                    terrainPositions[ix1 + 2]
+                );
+                const v2 = new THREE.Vector3(
+                    terrainPositions[ix2],
+                    heights[i2],
+                    terrainPositions[ix2 + 2]
+                );
+                
+                const edges = [
+                    [v0, v1],
+                    [v1, v2],
+                    [v2, v0]
+                ];
+                
+                const intersections = [];
+                
+                for (let [a, b] of edges) {
+                    const y1 = a.y;
+                    const y2 = b.y;
+                    
+                    if ((y1 - h) * (y2 - h) < 0 || Math.abs(y1 - h) < 0.01 || Math.abs(y2 - h) < 0.01) {
+                        if (Math.abs(y2 - y1) < 1e-6) continue;
+                        
+                        const t = (h - y1) / (y2 - y1);
+                        if (t >= 0 && t <= 1) {
+                            const point = new THREE.Vector3().lerpVectors(a, b, t);
+                            intersections.push(point);
+                        }
+                    }
+                }
+                
+                if (intersections.length >= 2) {
+                    points.push(intersections[0], intersections[1]);
+                }
+            }
+            
+            if (points.length > 0) {
+                const lineGeometry = new THREE.BufferGeometry();
+                const verticesArray = [];
+                points.forEach(p => {
+                    verticesArray.push(p.x, p.y + baseHeight, p.z);
+                });
+                lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(verticesArray, 3));
+                
+                const lineMaterial = new THREE.LineBasicMaterial({ color: 0xffaa33 });
+                const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
+                lines.castShadow = false;
+                lines.receiveShadow = false;
+                scene.add(lines);
+                contourLines.push(lines);
+                
+                const labelPositions = [];
+                const isHighAltitude = h >= 700;
+                
+                if (isHighAltitude) {
+                    if (points.length >= 4) {
+                        const mid1 = new THREE.Vector3().addVectors(points[0], points[1]).multiplyScalar(0.5);
+                        labelPositions.push(mid1);
+                        
+                        const midIndex = Math.floor(points.length / 2);
+                        const adjustedIndex = midIndex % 2 === 0 ? midIndex : midIndex - 1;
+                        const mid2 = new THREE.Vector3().addVectors(points[adjustedIndex], points[adjustedIndex+1]).multiplyScalar(0.5);
+                        labelPositions.push(mid2);
+                    } else if (points.length >= 2) {
+                        const mid = new THREE.Vector3().addVectors(points[0], points[1]).multiplyScalar(0.5);
+                        labelPositions.push(mid);
+                    }
+                } else {
+                    const step = Math.max(1, Math.floor(points.length / 25));
+                    
+                    for (let j = 0; j < points.length; j += step * 2) {
+                        if (j + 1 < points.length) {
+                            const mid = new THREE.Vector3().addVectors(points[j], points[j+1]).multiplyScalar(0.5);
+                            labelPositions.push(mid);
+                        }
+                    }
+                    
+                    if (labelPositions.length === 0 && points.length > 0) {
+                        const mid = new THREE.Vector3().addVectors(points[0], points[1]).multiplyScalar(0.5);
+                        labelPositions.push(mid);
+                    }
+                }
+                
+                labelPositions.forEach((pos, index) => {
+                    const offsetX = (index % 5 - 2) * 25;
+                    const offsetZ = (Math.floor(index / 5) % 5 - 2) * 25;
+                    
+                    const texture = createContourLabelTexture(`${Math.round(h)}m`);
+                    const material = new THREE.SpriteMaterial({ 
+                        map: texture,
+                        depthTest: true,
+                        depthWrite: false,
+                        transparent: true,
+                        blending: THREE.NormalBlending
+                    });
+                    
+                    const sprite = new THREE.Sprite(material);
+                    sprite.position.set(
+                        pos.x + offsetX, 
+                        h + baseHeight + 15,
+                        pos.z + offsetZ
+                    );
+                    sprite.scale.set(140, 70, 1);
+                    
+                    scene.add(sprite);
+                    contourSprites.push(sprite);
+                });
+            }
+        }
+
+        // ========== 交互按钮功能 ==========
+        const btnTopView = document.getElementById('btn-topview');
+        const btnContour = document.getElementById('btn-contour');
+        const btnLabel = document.getElementById('btn-label');
+        
+        const btnPeak = document.getElementById('btn-peak');
+        const btnRidge = document.getElementById('btn-ridge');
+        const btnCliff = document.getElementById('btn-cliff');
+        const btnSaddle = document.getElementById('btn-saddle');
+        const btnValley = document.getElementById('btn-valley');
+        
+        const statusBar = document.getElementById('status-bar');
+
+        let isTopView = false;
+        let isContourVisible = false;
+        let isLabelVisible = false;
+        
+        const featureState = {
+            peak: false,
+            ridge: false,
+            cliff: false,
+            saddle: false,
+            valley: false
+        };
+
+        // 初始化时隐藏等高线和海拔标签
+        contourLines.forEach(line => line.visible = false);
+        contourSprites.forEach(sprite => sprite.visible = false);
+
+        btnTopView.addEventListener('click', () => {
+            isTopView = !isTopView;
+            if (isTopView) {
+                camera.position.set(0, 3200, 0);
+                controls.target.set(0, 400, 0);
+                btnTopView.textContent = '📐 俯视: 开';
+                btnTopView.classList.add('active');
+            } else {
+                camera.position.set(1800, 1200, 2200);
+                controls.target.set(0, 400, 0);
+                btnTopView.textContent = '📐 俯视: 关';
+                btnTopView.classList.remove('active');
+            }
+            controls.update();
+            updateStatusBar();
+        });
+
+        btnContour.addEventListener('click', () => {
+            isContourVisible = !isContourVisible;
+            contourLines.forEach(line => line.visible = isContourVisible);
+            btnContour.textContent = isContourVisible ? '🗺️ 等高线: 开' : '🗺️ 等高线: 关';
+            toggleButtonClass(btnContour, isContourVisible);
+            updateStatusBar();
+        });
+
+        btnLabel.addEventListener('click', () => {
+            isLabelVisible = !isLabelVisible;
+            contourSprites.forEach(sprite => sprite.visible = isLabelVisible);
+            btnLabel.textContent = isLabelVisible ? '🔢 海拔: 开' : '🔢 海拔: 关';
+            toggleButtonClass(btnLabel, isLabelVisible);
+            updateStatusBar();
+        });
+        
+        btnPeak.addEventListener('click', () => {
+            featureState.peak = !featureState.peak;
+            featureSprites.forEach(item => {
+                if (item.type === 'peak') item.sprite.visible = featureState.peak;
+            });
+            btnPeak.textContent = featureState.peak ? '⛰️ 山峰: 开' : '⛰️ 山峰: 关';
+            toggleButtonClass(btnPeak, featureState.peak);
+        });
+        
+        btnRidge.addEventListener('click', () => {
+            featureState.ridge = !featureState.ridge;
+            featureSprites.forEach(item => {
+                if (item.type === 'ridge') item.sprite.visible = featureState.ridge;
+            });
+            btnRidge.textContent = featureState.ridge ? '🗻 山脊: 开' : '🗻 山脊: 关';
+            toggleButtonClass(btnRidge, featureState.ridge);
+        });
+        
+        btnCliff.addEventListener('click', () => {
+            featureState.cliff = !featureState.cliff;
+            featureSprites.forEach(item => {
+                if (item.type === 'cliff') item.sprite.visible = featureState.cliff;
+            });
+            btnCliff.textContent = featureState.cliff ? '⚠️ 陡崖: 开' : '⚠️ 陡崖: 关';
+            toggleButtonClass(btnCliff, featureState.cliff);
+        });
+        
+        btnSaddle.addEventListener('click', () => {
+            featureState.saddle = !featureState.saddle;
+            featureSprites.forEach(item => {
+                if (item.type === 'saddle') item.sprite.visible = featureState.saddle;
+            });
+            btnSaddle.textContent = featureState.saddle ? '⚙️ 鞍部: 开' : '⚙️ 鞍部: 关';
+            toggleButtonClass(btnSaddle, featureState.saddle);
+        });
+        
+        btnValley.addEventListener('click', () => {
+            featureState.valley = !featureState.valley;
+            featureSprites.forEach(item => {
+                if (item.type === 'valley') item.sprite.visible = featureState.valley;
+            });
+            btnValley.textContent = featureState.valley ? '🌊 山谷: 开' : '🌊 山谷: 关';
+            toggleButtonClass(btnValley, featureState.valley);
+        });
+        
+        function toggleButtonClass(btn, isActive) {
+            if (isActive) {
+                btn.classList.add('active');
+                btn.classList.remove('off');
+            } else {
+                btn.classList.remove('active');
+                btn.classList.add('off');
+            }
+        }
+
+        function updateStatusBar() {
+            const viewText = isTopView ? '俯视' : '默认';
+            const contourText = isContourVisible ? '开启' : '关闭';
+            const labelText = isLabelVisible ? '开启' : '关闭';
+            statusBar.innerHTML = `视角: ${viewText} | 等高线: ${contourText} | 海拔: ${labelText}`;
+        }
+
+        window.addEventListener('resize', onWindowResize, false);
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+            labelRenderer.render(scene, camera);
+        }
+
+        animate();
+        updateStatusBar();
+        
+        // 初始状态：所有特征标签关闭
+        featureSprites.forEach(item => item.sprite.visible = false);
+    </script>
+</body>
+</html>
